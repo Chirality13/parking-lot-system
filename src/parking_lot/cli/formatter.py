@@ -40,18 +40,20 @@ class OutputFormatter:
         if not result.entries:
             return ["Parking lot is empty"]
 
-        slot_w: int = max(
-            12, max(len(e.slot.coordinate.format()) for e in result.entries) + 2
-        )
-        reg_w: int = max(
-            18, max(len(e.vehicle.registration_number) for e in result.entries) + 2
-        )
+        rows_data: list[tuple[str, str, str]] = [
+            (
+                e.slot.coordinate.format(),
+                e.vehicle.registration_number,
+                e.vehicle.colour,
+            )
+            for e in result.entries
+        ]
+        slot_w: int = max(12, max(len(r[0]) for r in rows_data) + 2)
+        reg_w: int = max(18, max(len(r[1]) for r in rows_data) + 2)
 
         lines: list[str] = [f"{'Slot':<{slot_w}}{'Registration No':<{reg_w}}Colour"]
-        for entry in result.entries:
-            slot_str: str = entry.slot.coordinate.format()
-            reg_str: str = entry.vehicle.registration_number
-            lines.append(f"{slot_str:<{slot_w}}{reg_str:<{reg_w}}{entry.vehicle.colour}")
+        for slot_str, reg_str, colour in rows_data:
+            lines.append(f"{slot_str:<{slot_w}}{reg_str:<{reg_w}}{colour}")
         return lines
 
     def format_lookup(self, result: LookupResult) -> str:

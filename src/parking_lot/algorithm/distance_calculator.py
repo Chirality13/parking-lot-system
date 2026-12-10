@@ -19,82 +19,85 @@ class BfsSlotDistanceCalculator(SlotDistanceCalculator):
         """Run 4-directional BFS on road cells and return reachable 'P' slots."""
         rows: int = grid.rows
         cols: int = grid.cols
-        cells: str = grid.cells
+        cells: bytes = grid.cells.encode("ascii")
         total: int = rows * cols
 
-        start_id: int = cells.find("E")
+        ROAD: int = 46  # ord('.')
+        SLOT: int = 80  # ord('P')
+        ENTRANCE: bytes = b"E"
+
+        start_id: int = cells.find(ENTRANCE)
         if start_id == -1:
             raise ValueError("Grid must contain an entrance 'E'.")
-        if cells.find("E", start_id + 1) != -1:
+        if cells.find(ENTRANCE, start_id + 1) != -1:
             raise ValueError("Grid must contain exactly one entrance 'E'.")
 
         dist: list[int] = [-1] * total
         dist[start_id] = 0
         queue: deque[int] = deque([start_id])
+        append = queue.append
+        popleft = queue.popleft
+        found_slots: list[tuple[int, int]] = []
+        append_found = found_slots.append
 
         while queue:
-            curr: int = queue.popleft()
-            next_dist: int = dist[curr] + 1
+            curr: int = popleft()
+            nd: int = dist[curr] + 1
             col: int = curr % cols
 
             if curr >= cols:
                 nxt: int = curr - cols
-                if dist[nxt] == -1 and cells[nxt] == ".":
-                    dist[nxt] = next_dist
-                    queue.append(nxt)
+                if dist[nxt] == -1:
+                    cell: int = cells[nxt]
+                    if cell == ROAD:
+                        dist[nxt] = nd
+                        append(nxt)
+                    elif cell == SLOT:
+                        dist[nxt] = nd
+                        append_found((nxt, nd))
 
             if curr + cols < total:
                 nxt = curr + cols
-                if dist[nxt] == -1 and cells[nxt] == ".":
-                    dist[nxt] = next_dist
-                    queue.append(nxt)
+                if dist[nxt] == -1:
+                    cell = cells[nxt]
+                    if cell == ROAD:
+                        dist[nxt] = nd
+                        append(nxt)
+                    elif cell == SLOT:
+                        dist[nxt] = nd
+                        append_found((nxt, nd))
 
             if col > 0:
                 nxt = curr - 1
-                if dist[nxt] == -1 and cells[nxt] == ".":
-                    dist[nxt] = next_dist
-                    queue.append(nxt)
+                if dist[nxt] == -1:
+                    cell = cells[nxt]
+                    if cell == ROAD:
+                        dist[nxt] = nd
+                        append(nxt)
+                    elif cell == SLOT:
+                        dist[nxt] = nd
+                        append_found((nxt, nd))
 
             if col + 1 < cols:
                 nxt = curr + 1
-                if dist[nxt] == -1 and cells[nxt] == ".":
-                    dist[nxt] = next_dist
-                    queue.append(nxt)
+                if dist[nxt] == -1:
+                    cell = cells[nxt]
+                    if cell == ROAD:
+                        dist[nxt] = nd
+                        append(nxt)
+                    elif cell == SLOT:
+                        dist[nxt] = nd
+                        append_found((nxt, nd))
 
-        usable_slots: list[ParkingSlot] = []
-        for idx in range(total):
-            if cells[idx] != "P":
-                continue
-
-            min_dist: int = -1
-            if idx >= cols:
-                d_nbr: int = dist[idx - cols]
-                if d_nbr >= 0 and (min_dist == -1 or d_nbr < min_dist):
-                    min_dist = d_nbr
-
-            if idx + cols < total:
-                d_nbr = dist[idx + cols]
-                if d_nbr >= 0 and (min_dist == -1 or d_nbr < min_dist):
-                    min_dist = d_nbr
-
-            col = idx % cols
-            if col > 0:
-                d_nbr = dist[idx - 1]
-                if d_nbr >= 0 and (min_dist == -1 or d_nbr < min_dist):
-                    min_dist = d_nbr
-
-            if col + 1 < cols:
-                d_nbr = dist[idx + 1]
-                if d_nbr >= 0 and (min_dist == -1 or d_nbr < min_dist):
-                    min_dist = d_nbr
-
-            if min_dist >= 0:
-                usable_slots.append(
-                    ParkingSlot(
-                        slot_id=idx,
-                        coordinate=Coordinate(row=idx // cols + 1, col=col + 1),
-                        distance=min_dist + 1,
-                    )
-                )
-
-        return usable_slots
+        found_slots.sort()
+        coord_cls = Coordinate
+        slot_cls = ParkingSlot
+        return [
+            slot_cls(
+                slot_id=idx,
+                coordinate=coord_cls(row=r + 1, col=c + 1),
+                distance=d,
+            )
+            for idx, d in found_slots
+            for r, c in (divmod(idx, cols),)
+        ]

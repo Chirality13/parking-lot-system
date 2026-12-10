@@ -1,7 +1,10 @@
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
-from parking_lot.datastructures.sorted_int_set import ChunkedSortedIntSet
+from parking_lot.datastructures.sorted_int_set import (
+    ChunkedColourIndex,
+    ChunkedSortedIntSet,
+)
 from parking_lot.domain.models import ParkingSlot, Vehicle
 
 
@@ -48,6 +51,14 @@ class ParkingRepository(ABC):
     def get_vehicles_by_colour(self, colour: str) -> list[Vehicle]:
         """Return vehicles for colour (case-insensitive) in (row, col) order."""
 
+    def get_registration_numbers_by_colour(self, colour: str) -> list[str]:
+        """Return registration numbers for colour (case-insensitive) in (row, col) order."""
+        return [v.registration_number for v in self.get_vehicles_by_colour(colour)]
+
+    def get_formatted_slots_by_colour(self, colour: str) -> list[str]:
+        """Return formatted slot coordinates for colour (case-insensitive) in (row, col) order."""
+        return [s.coordinate.format() for s in self.get_slots_by_colour(colour)]
+
 
 class InMemoryParkingRepository(ParkingRepository):
     """In-memory repository backed by flat grid lookup and ChunkedSortedIntSet."""
@@ -58,7 +69,10 @@ class InMemoryParkingRepository(ParkingRepository):
     _occupied_vehicles: dict[int, Vehicle]
     _occupied_order: ChunkedSortedIntSet
     _reg_to_slot_id: dict[str, int]
-    _colour_to_slot_ids: dict[str, ChunkedSortedIntSet]
+    _colour_to_slot_ids: dict[str, ChunkedColourIndex]
+    _coord_str_by_slot_id: dict[int, str]
+    _reg_colour_cache: dict[str, list[str]]
+    _slot_colour_cache: dict[str, list[str]]
 
     def __init__(self) -> None:
         self._rows = 0
@@ -68,6 +82,9 @@ class InMemoryParkingRepository(ParkingRepository):
         self._occupied_order = ChunkedSortedIntSet()
         self._reg_to_slot_id = {}
         self._colour_to_slot_ids = {}
+        self._coord_str_by_slot_id = {}
+        self._reg_colour_cache = {}
+        self._slot_colour_cache = {}
 
     def reset(
         self, rows: int, cols: int, usable_slots: Sequence[ParkingSlot]
@@ -82,6 +99,9 @@ class InMemoryParkingRepository(ParkingRepository):
         self._occupied_order.clear()
         self._reg_to_slot_id.clear()
         self._colour_to_slot_ids.clear()
+        self._coord_str_by_slot_id.clear()
+        self._reg_colour_cache.clear()
+        self._slot_colour_cache.clear()
 
     def get_slot(self, row: int, col: int) -> ParkingSlot | None:
         """O(1) lookup for a usable slot at 1-indexed (row, col)."""
@@ -99,13 +119,19 @@ class InMemoryParkingRepository(ParkingRepository):
         self._occupied_vehicles[slot_id] = vehicle
         self._occupied_order.add(slot_id)
         self._reg_to_slot_id[vehicle.registration_number] = slot_id
+        slot_str: str | None = self._coord_str_by_slot_id.get(slot_id)
+        if slot_str is None:
+            slot_str = slot.coordinate.format()
+            self._coord_str_by_slot_id[slot_id] = slot_str
 
         colour_key: str = vehicle.colour.lower()
-        bucket: ChunkedSortedIntSet | None = self._colour_to_slot_ids.get(colour_key)
+        bucket: ChunkedColourIndex | None = self._colour_to_slot_ids.get(colour_key)
         if bucket is None:
-            bucket = ChunkedSortedIntSet()
+            bucket = ChunkedColourIndex()
             self._colour_to_slot_ids[colour_key] = bucket
-        bucket.add(slot_id)
+        bucket.add(slot_id, vehicle.registration_number, slot_str)
+        self._reg_colour_cache.pop(colour_key, None)
+        self._slot_colour_cache.pop(colour_key, None)
 
     def vacate_slot(self, slot_id: int) -> ParkingSlot | None:
         """Atomically remove vehicle from slot_id and clean empty colour buckets."""
@@ -117,11 +143,13 @@ class InMemoryParkingRepository(ParkingRepository):
         self._reg_to_slot_id.pop(vehicle.registration_number, None)
 
         colour_key: str = vehicle.colour.lower()
-        bucket: ChunkedSortedIntSet | None = self._colour_to_slot_ids.get(colour_key)
+        bucket: ChunkedColourIndex | None = self._colour_to_slot_ids.get(colour_key)
         if bucket is not None:
             bucket.discard(slot_id)
             if not bucket:
                 del self._colour_to_slot_ids[colour_key]
+        self._reg_colour_cache.pop(colour_key, None)
+        self._slot_colour_cache.pop(colour_key, None)
 
         return self._slot_grid[slot_id]
 
@@ -145,23 +173,44 @@ class InMemoryParkingRepository(ParkingRepository):
 
     def get_slots_by_colour(self, colour: str) -> list[ParkingSlot]:
         """Return occupied slots matching colour (case-insensitive) in (row, col) order."""
-        bucket: ChunkedSortedIntSet | None = self._colour_to_slot_ids.get(
+        bucket: ChunkedColourIndex | None = self._colour_to_slot_ids.get(
             colour.lower()
         )
         if bucket is None:
             return []
-        slots: list[ParkingSlot] = []
-        for slot_id in bucket:
-            slot: ParkingSlot | None = self._slot_grid[slot_id]
-            if slot is not None:
-                slots.append(slot)
-        return slots
+        return list(map(self._slot_grid.__getitem__, bucket))  # type: ignore[arg-type]
 
     def get_vehicles_by_colour(self, colour: str) -> list[Vehicle]:
         """Return vehicles matching colour (case-insensitive) in (row, col) order."""
-        bucket: ChunkedSortedIntSet | None = self._colour_to_slot_ids.get(
+        bucket: ChunkedColourIndex | None = self._colour_to_slot_ids.get(
             colour.lower()
         )
         if bucket is None:
             return []
-        return [self._occupied_vehicles[slot_id] for slot_id in bucket]
+        return list(map(self._occupied_vehicles.__getitem__, bucket))
+
+    def get_registration_numbers_by_colour(self, colour: str) -> list[str]:
+        """Return registration numbers for colour (case-insensitive) in (row, col) order."""
+        colour_key: str = colour.lower()
+        cached: list[str] | None = self._reg_colour_cache.get(colour_key)
+        if cached is not None:
+            return cached
+        bucket: ChunkedColourIndex | None = self._colour_to_slot_ids.get(colour_key)
+        if bucket is None:
+            return []
+        result: list[str] = bucket.get_registrations()
+        self._reg_colour_cache[colour_key] = result
+        return result
+
+    def get_formatted_slots_by_colour(self, colour: str) -> list[str]:
+        """Return formatted slot coordinates for colour (case-insensitive) in (row, col) order."""
+        colour_key: str = colour.lower()
+        cached: list[str] | None = self._slot_colour_cache.get(colour_key)
+        if cached is not None:
+            return cached
+        bucket: ChunkedColourIndex | None = self._colour_to_slot_ids.get(colour_key)
+        if bucket is None:
+            return []
+        result: list[str] = bucket.get_slot_strings()
+        self._slot_colour_cache[colour_key] = result
+        return result

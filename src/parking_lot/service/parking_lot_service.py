@@ -105,16 +105,18 @@ class ParkingLotService:
         if not self._initialized:
             return LookupResult(values=[], error=_NOT_CREATED_ERROR)
 
-        vehicles: list[Vehicle] = self._repository.get_vehicles_by_colour(colour)
-        return LookupResult(values=[v.registration_number for v in vehicles])
+        return LookupResult(
+            values=self._repository.get_registration_numbers_by_colour(colour)
+        )
 
     def slot_numbers_for_colour(self, colour: str) -> LookupResult:
         """Return formatted slot coordinates for vehicles of colour in (row, col) order."""
         if not self._initialized:
             return LookupResult(values=[], error=_NOT_CREATED_ERROR)
 
-        slots: list[ParkingSlot] = self._repository.get_slots_by_colour(colour)
-        return LookupResult(values=[s.coordinate.format() for s in slots])
+        return LookupResult(
+            values=self._repository.get_formatted_slots_by_colour(colour)
+        )
 
     def slot_number_for_registration(
         self, registration_number: str
